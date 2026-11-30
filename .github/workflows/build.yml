@@ -103,31 +103,32 @@ jobs:
           ref: main
           fetch-depth: 1
           path: actions
+          persist-credentials: false
           sparse-checkout: |
-            .github/actions/teleport-local-copy/action.yml
+            .github/actions/rclone-s3-sync/action.yml
           sparse-checkout-cone-mode: false
 
-      - name: Mirror artifacts on remote server behind Teleport (public)
-        uses: ./actions/.github/actions/teleport-local-copy
+      - name: Mirror artifacts in GCS (public)
+        uses: ./actions/.github/actions/rclone-s3-sync
         with:
-          SRC: '/var/www/sofia-sip/public/unstable/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-unstable-artifact.tar.gz'
-          DST: '/var/www/sofia-sip/public/${{ matrix.release }}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-${{ matrix.release }}-artifact.tar.gz'
-        env:
-          HOSTNAME: ${{ secrets.HOSTNAME }}
-          PROXY_URL: ${{ secrets.PROXY_URL }}
-          TOKEN: ${{ secrets.TELEPORT_TOKEN }}
-          USERNAME: ${{ secrets.USERNAME }}
+          SRC: 'sofia-sip/public/unstable/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-unstable-artifact.tar.gz'
+          DST: 'sofia-sip/public/${{ matrix.release }}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-${{ matrix.release }}-artifact.tar.gz'
+          SYNC_TYPE: remote-to-remote
+          OPERATION: copyto
+          S3_PROVIDER: gcs-oidc
+          S3_BUCKET: gcs-prod-us-central1-ci-packages-1
+          GCS_WORKLOAD_IDENTITY_PROVIDER: projects/560294807735/locations/global/workloadIdentityPools/github/providers/infrastructure-lives
 
-      - name: Mirror artifacts on remote server behind Teleport (fsa)
-        uses: ./actions/.github/actions/teleport-local-copy
+      - name: Mirror artifacts in GCS (fsa)
+        uses: ./actions/.github/actions/rclone-s3-sync
         with:
-          SRC: '/var/www/sofia-sip/public/unstable/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-unstable-artifact.tar.gz'
-          DST: '/var/www/sofia-sip/fsa/${{ matrix.release }}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-fsa-${{ matrix.release }}-artifact.tar.gz'
-        env:
-          HOSTNAME: ${{ secrets.HOSTNAME }}
-          PROXY_URL: ${{ secrets.PROXY_URL }}
-          TOKEN: ${{ secrets.TELEPORT_TOKEN }}
-          USERNAME: ${{ secrets.USERNAME }}
+          SRC: 'sofia-sip/public/unstable/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-unstable-artifact.tar.gz'
+          DST: 'sofia-sip/fsa/${{ matrix.release }}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-fsa-${{ matrix.release }}-artifact.tar.gz'
+          SYNC_TYPE: remote-to-remote
+          OPERATION: copyto
+          S3_PROVIDER: gcs-oidc
+          S3_BUCKET: gcs-prod-us-central1-ci-packages-1
+          GCS_WORKLOAD_IDENTITY_PROVIDER: projects/560294807735/locations/global/workloadIdentityPools/github/providers/infrastructure-lives
 
   meta:
     name: 'Publish build data to meta-repo'
@@ -145,7 +146,7 @@ jobs:
       contents: read
     uses: signalwire/actions-template/.github/workflows/meta-repo-content.yml@main
     with:
-      META_CONTENT: '/var/www/sofia-sip/{fsa,public}/{release,unstable}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}'
+      META_CONTENT: 'gs://gcs-prod-us-central1-ci-packages-1/sofia-sip/{fsa,public}/{release,unstable}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}'
       META_REPO: signalwire/bamboo_gha_trigger
       META_REPO_BRANCH: trigger/sofia-sip/${{ github.ref_name }}
     secrets:
