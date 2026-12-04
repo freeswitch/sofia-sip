@@ -748,6 +748,7 @@ static msg_t *reliable_response(nta_incoming_t *irq);
 static nta_reliable_t *reliable_find(nta_agent_t const *, sip_t const *);
 static int reliable_recv(nta_reliable_t *rel, msg_t *, sip_t *, tport_t *);
 static void reliable_flush(nta_incoming_t *irq);
+static void reliable_detach(nta_incoming_t *irq);
 static void reliable_timeout(nta_incoming_t *irq, int timeout);
 
 HTABLE_PROTOS_WITH(outgoing_htable, oht, nta_outgoing_t, size_t, hash_value_t);
@@ -5668,6 +5669,11 @@ int incoming_callback(nta_leg_t *leg, nta_incoming_t *irq, sip_t *sip)
  * This function does not actually free transaction object, but marks it as
  * disposable. The object is freed after a timeout.
  *
+ * The callbacks of the reliable provisional responses sent with the
+ * transaction are not called after the transaction is destroyed. The stack
+ * responds to their PRACK requests and frees the nta_reliable_t objects,
+ * which must not be used after the transaction is destroyed.
+ *
  * @param irq incoming request object to be destroyed
  */
 void nta_incoming_destroy(nta_incoming_t *irq)
@@ -5676,6 +5682,7 @@ void nta_incoming_destroy(nta_incoming_t *irq)
     irq->irq_callback = NULL;
     irq->irq_magic = NULL;
     irq->irq_destroyed = 1;
+    reliable_detach(irq);
     if (!irq->irq_in_callback) {
       if (irq->irq_terminated || irq->irq_default)
 	incoming_free(irq);
@@ -7381,6 +7388,8 @@ static void outgoing_trying(nta_outgoing_t *orq);
 static void outgoing_timeout(nta_outgoing_t *orq, uint32_t now);
 static int outgoing_complete(nta_outgoing_t *orq);
 static void outgoing_terminate_invite(nta_outgoing_t *);
+static void outgoing_terminate_forks(nta_outgoing_t *original, int status,
+				     msg_t *msg, sip_t *sip);
 static void outgoing_remove_fork(nta_outgoing_t *orq);
 static int outgoing_terminate(nta_outgoing_t *orq);
 static size_t outgoing_mass_destroy(nta_agent_t *sa, outgoing_queue_t *q);
@@ -8895,11 +8904,6 @@ outgoing_cut_off(nta_outgoing_t *orq)
   if (outgoing_is_queued(orq))
     outgoing_remove(orq);
 
-#if 0
-  if (orq->orq_forked)
-    outgoing_remove_fork(orq);
-#endif
-
   outgoing_reset_timer(orq);
 
   if (orq->orq_pending) {
@@ -8990,11 +8994,21 @@ void outgoing_destroy(nta_outgoing_t *orq)
 	   && !orq->orq_canceled
 	   /* or it has been forked */
 	   && !orq->orq_forking && !orq->orq_forks) {
+    /* This transaction is not a fork */
     orq->orq_destroyed = 1;
     outgoing_terminate(orq);
     return;
   }
 
+  if (orq->orq_forked) {
+    /* This transaction is a fork */
+    outgoing_remove_fork(orq);
+    orq->orq_destroyed = 1;
+    outgoing_terminate(orq);
+    return;
+  }
+
+  /* This transaction is not a fork */
   orq->orq_destroyed = 1;
   orq->orq_callback = outgoing_default_cb;
   orq->orq_magic = NULL;
@@ -9334,23 +9348,67 @@ outgoing_terminate_invite(nta_outgoing_t *original)
   }
 }
 
+/** Terminate the tagged forks of an INVITE client transaction with the
+ * non-2XX final response received by the original transaction.
+ *
+ * A fork that already has a final response is left on the fork list.
+ */
+static void
+outgoing_terminate_forks(nta_outgoing_t *original, int status,
+			 msg_t *msg, sip_t *sip)
+{
+  nta_outgoing_t *orq, **slot;
+
+  for (;;) {
+    /* The fork list is searched again after each callback,
+       as the callback can destroy other forks */
+    for (slot = &original->orq_forks; (orq = *slot); slot = &orq->orq_forks)
+      if (orq->orq_status < 200)
+	break;
+
+    if (orq == NULL)
+      break;
+
+    assert(orq->orq_forking == original);
+
+    *slot = orq->orq_forks;
+    orq->orq_forking = NULL, orq->orq_forks = NULL, orq->orq_forked = 0;
+
+    if (outgoing_terminate(orq))
+      continue;
+
+    SU_DEBUG_5(("nta: %03d terminates %s (%u);tag=%s\n", status,
+		orq->orq_method_name, orq->orq_cseq->cs_seq, orq->orq_tag));
+
+    orq->orq_completed = 1;
+    orq->orq_status = status;
+
+    if (orq->orq_response)
+      msg_destroy(orq->orq_response);
+    orq->orq_response = msg_ref_create(msg);
+
+    orq->orq_callback(orq->orq_magic, orq, sip);
+  }
+}
+
 static void
 outgoing_remove_fork(nta_outgoing_t *orq)
 {
   nta_outgoing_t **slot;
 
-  for (slot = &orq->orq_forking->orq_forks;
-       slot && *slot;
-       slot = &(*slot)->orq_forks) {
-    if (orq == *slot) {
-      *slot = orq->orq_forks;
-      orq->orq_forks = NULL;
-      orq->orq_forking = NULL;
-      orq->orq_forked = 0;
-    }
-  }
+  if (orq->orq_forking == NULL)
+    return;
 
-  assert(orq == NULL);
+  slot = &orq->orq_forking->orq_forks;
+  while (*slot && *slot != orq)
+    slot = &(*slot)->orq_forks;
+
+  if (*slot == orq)
+    *slot = orq->orq_forks;
+
+  orq->orq_forks = NULL;
+  orq->orq_forking = NULL;
+  orq->orq_forked = 0;
 }
 
 /** Terminate a client transaction. */
@@ -9549,6 +9607,10 @@ int outgoing_recv(nta_outgoing_t *_orq,
       if (orq->orq_uas && su_strcasecmp(sip->sip_to->a_tag, orq->orq_tag) != 0) {
         /* Orphan 200 Ok to INVITE. ACK and BYE it */
 		  SU_DEBUG_5(("nta: Orphan 200 Ok send ACK&BYE %p\n", (void *)orq));
+        /* Complete the original transaction: timer D then terminates
+           its forks (@RFC3261 section 13.2.2.4) */
+        if (orq == original && original->orq_forks && !original->orq_completed)
+          outgoing_complete(original);
         return nta_msg_ackbye(sa, msg);
       }
       return -1;  /* Proxy statelessly (RFC3261 section 16.11) */
@@ -9588,15 +9650,6 @@ int outgoing_recv(nta_outgoing_t *_orq,
       if (!original->orq_completed) {
 	if (outgoing_complete(original))
 	  return 0;
-
-	if (orq->orq_uas && sip && orq == original) {
-	  /*
-	   * We silently discard duplicate final responses to INVITE below
-	   * with outgoing_duplicate()
-	   */
-	  su_home_t *home = msg_home(orq->orq_request);
-	  orq->orq_tag = su_strdup(home, sip->sip_to->a_tag);
-	}
       }
       /* Retransmission or response from another fork */
       else if (orq->orq_status >= 200) {
@@ -9615,7 +9668,25 @@ int outgoing_recv(nta_outgoing_t *_orq,
 	}
       }
 
+      if (original->orq_uas && sip && !original->orq_tag) {
+	/*
+	 * We silently discard duplicate final responses to INVITE
+	 * with outgoing_duplicate(). The original transaction keeps the
+	 * tag also when the response belongs to a tagged fork, the fork
+	 * can be destroyed while the response is still retransmitted.
+	 * The tag is stored also when the transaction was completed
+	 * before this response, by CANCEL or by a 2XX from another branch.
+	 */
+	su_home_t *home = msg_home(original->orq_request);
+	original->orq_tag = su_strdup(home, sip->sip_to->a_tag);
+      }
+
       orq->orq_status = status;
+
+      /* A non-2XX final response terminates all early dialogs
+	 (@RFC3261 section 13.2.2.3) */
+      if (status >= 300 && orq == original && original->orq_forks)
+	outgoing_terminate_forks(original, status, msg, sip);
     }
   }
   else if (orq->orq_method != sip_method_ack) {
@@ -11517,6 +11588,21 @@ void reliable_flush(nta_incoming_t *irq)
   } while (rel);
 }
 
+/** Detach reliable responses from the application.
+ *
+ * A reliable response can be unacknowledged when the application destroys
+ * the transaction: a final response was sent before PRACK was received.
+ */
+void reliable_detach(nta_incoming_t *irq)
+{
+  nta_reliable_t *rel;
+
+  for (rel = irq->irq_reliable; rel; rel = rel->rel_next) {
+    rel->rel_callback = nta_reliable_destroyed;
+    rel->rel_magic = NULL;
+  }
+}
+
 void reliable_timeout(nta_incoming_t *irq, int timeout)
 {
   if (timeout)
@@ -11679,6 +11765,9 @@ int outgoing_recv_reliable(nta_outgoing_t *orq,
  * request can be used. It will only receive responses from the specified
  * fork. Please note that the tagged transaction should be terminated with
  * the final response from another fork, too.
+ *
+ * When the tagged transaction is destroyed, the responses from its fork
+ * are received by the original transaction again.
  *
  * @param orq
  * @param callback

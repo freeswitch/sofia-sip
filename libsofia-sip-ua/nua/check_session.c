@@ -39,6 +39,7 @@
 
 #include <sofia-sip/sip_status.h>
 #include <sofia-sip/sip_header.h>
+#include <sofia-sip/nta_tag.h>
 #include <sofia-sip/soa.h>
 #include <sofia-sip/su_tagarg.h>
 #include <sofia-sip/su_string.h>
@@ -1570,6 +1571,534 @@ START_TEST(call_2_4_5)
 }
 END_TEST
 
+/* NUA sends INVITE, receives 183 with 100rel, sends PRACK,
+   receives 200 for it */
+static struct message *
+invite_with_100rel_sent_by_nua(nua_handle_t *nh)
+{
+  struct message *invite, *prack;
+  int with_sdp;
+
+  invite = invite_sent_by_nua(
+    nh,
+    NUTAG_MEDIA_ENABLE(0),
+    SIPTAG_CONTENT_TYPE_STR("application/sdp"),
+    SIPTAG_PAYLOAD_STR(
+      "v=0" CRLF
+      "o=- 6805647540234172778 5821668777690722690 IN IP4 127.0.0.1" CRLF
+      "s=-" CRLF
+      "c=IN IP4 127.0.0.1" CRLF
+      "m=audio 5004 RTP/AVP 0 8" CRLF),
+    TAG_END());
+
+  prack = respond_with_100rel(invite, dialog, with_sdp = 0,
+			      SIP_183_SESSION_PROGRESS,
+			      TAG_END());
+  s2_sip_respond_to(prack, dialog, SIP_200_OK, TAG_END());
+  s2_sip_free_message(prack);
+  fail_unless(s2_check_callstate(nua_callstate_proceeding));
+  fail_unless_event(nua_r_prack, 200);
+
+  return invite;
+}
+
+/* Let timer D fire, there should be no events */
+static void
+fast_forward_over_timer_d(void)
+{
+  int i;
+
+  for (i = 0; i < 34; i++) {
+    s2_nua_fast_forward(1, s2base->root);
+  }
+
+  fail_if(s2->events != NULL);
+}
+
+START_TEST(call_2_4_6)
+{
+  nua_handle_t *nh;
+  struct message *invite;
+
+  S2_CASE("2.4.6", "Cancel call with 100rel",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "sends CANCEL, receives 487, sends ACK.");
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  cancel_by_nua(nh, invite, dialog, TAG_END());
+  s2_sip_free_message(invite);
+  fail_unless(s2_check_callstate(nua_callstate_terminated));
+
+  fast_forward_over_timer_d();
+
+  nua_handle_destroy(nh);
+}
+END_TEST
+
+START_TEST(call_2_4_7)
+{
+  nua_handle_t *nh;
+  struct message *invite, *cancel;
+
+  S2_CASE("2.4.7", "Destroy proceeding call with 100rel",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "handle is destroyed, NUA sends CANCEL, "
+	  "receives 487 from the same branch, sends ACK.");
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  nua_handle_destroy(nh);
+
+  cancel = s2_sip_wait_for_request(SIP_METHOD_CANCEL);
+  fail_if(!cancel);
+  s2_sip_respond_to(cancel, dialog, SIP_200_OK, TAG_END());
+  s2_sip_free_message(cancel);
+
+  s2_sip_respond_to(invite, dialog, SIP_487_REQUEST_CANCELLED, TAG_END());
+  s2_sip_free_message(invite);
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+
+  fast_forward_over_timer_d();
+}
+END_TEST
+
+START_TEST(call_2_4_8)
+{
+  nua_handle_t *nh;
+  struct message *invite;
+
+  S2_CASE("2.4.8", "Call with 100rel is rejected",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "receives 486, sends ACK, "
+	  "receives 486 again, sends ACK again.");
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  s2_sip_respond_to(invite, dialog, SIP_486_BUSY_HERE, TAG_END());
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+  fail_unless_event(nua_r_invite, 486);
+  fail_unless(s2_check_callstate(nua_callstate_terminated));
+
+  /* Retransmission */
+  s2_sip_respond_to(invite, dialog, SIP_486_BUSY_HERE, TAG_END());
+  s2_sip_free_message(invite);
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+
+  fast_forward_over_timer_d();
+
+  nua_handle_destroy(nh);
+}
+END_TEST
+
+START_TEST(call_2_4_9)
+{
+  nua_handle_t *nh;
+  struct message *invite;
+
+  S2_CASE("2.4.9", "Call with 100rel, 200 OK is retransmitted",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "receives 200, sends ACK, "
+	  "receives 200 again, sends ACK again.");
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  s2_sip_respond_to(invite, dialog, SIP_200_OK, TAG_END());
+  fail_unless_event(nua_r_invite, 200);
+  fail_unless(s2_check_callstate(nua_callstate_ready));
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+
+  /* Retransmission */
+  s2_sip_respond_to(invite, dialog, SIP_200_OK, TAG_END());
+  s2_sip_free_message(invite);
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+  fail_if(s2_sip_check_request_timeout(SIP_METHOD_BYE, 10));
+
+  fast_forward_over_timer_d();
+
+  bye_to_nua(nh, TAG_END());
+
+  nua_handle_destroy(nh);
+}
+END_TEST
+
+START_TEST(call_2_4_10)
+{
+  nua_handle_t *nh;
+  struct message *invite;
+  int i;
+
+  S2_CASE("2.4.10", "Call with 100rel, 200 OK is retransmitted late",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "receives 200, sends ACK, "
+	  "receives 200 again after the ACK transaction has terminated "
+	  "but before timer D of the INVITE transaction, "
+	  "call stays up.");
+
+  nua_set_params(nua, NTATAG_SIP_T1X64(8000), TAG_END());
+  fail_unless_event(nua_r_set_params, 200);
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  s2_sip_respond_to(invite, dialog, SIP_200_OK, TAG_END());
+  fail_unless_event(nua_r_invite, 200);
+  fail_unless(s2_check_callstate(nua_callstate_ready));
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+
+  /* Let the ACK transaction terminate */
+  for (i = 0; i < 10; i++) {
+    s2_nua_fast_forward(1, s2base->root);
+  }
+
+  /* Retransmission */
+  s2_sip_respond_to(invite, dialog, SIP_200_OK, TAG_END());
+  s2_sip_free_message(invite);
+  fail_if(s2_sip_check_request_timeout(SIP_METHOD_BYE, 100));
+
+  fast_forward_over_timer_d();
+
+  bye_to_nua(nh, TAG_END());
+
+  nua_handle_destroy(nh);
+}
+END_TEST
+
+START_TEST(call_2_4_11)
+{
+  nua_handle_t *nh;
+  struct message *invite, *cancel, *bye;
+
+  S2_CASE("2.4.11", "Destroyed call with 100rel is answered",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "handle is destroyed, NUA sends CANCEL, "
+	  "receives 200 from the same branch, sends ACK and BYE.");
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  nua_handle_destroy(nh);
+
+  cancel = s2_sip_wait_for_request(SIP_METHOD_CANCEL);
+  fail_if(!cancel);
+  s2_sip_respond_to(cancel, dialog, SIP_200_OK, TAG_END());
+  s2_sip_free_message(cancel);
+
+  s2_sip_respond_to(invite, dialog, SIP_200_OK,
+		    SIPTAG_CONTACT(s2sip->contact),
+		    TAG_END());
+  s2_sip_free_message(invite);
+
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+  bye = s2_sip_wait_for_request(SIP_METHOD_BYE);
+  fail_if(!bye);
+  s2_sip_respond_to(bye, dialog, SIP_200_OK, TAG_END());
+  s2_sip_free_message(bye);
+
+  fast_forward_over_timer_d();
+}
+END_TEST
+
+START_TEST(call_2_4_12)
+{
+  nua_handle_t *nh;
+  struct message *invite, *ack;
+
+  S2_CASE("2.4.12", "Call with 100rel is rejected by another branch",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "receives 486 with another To tag, sends ACK.");
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  /* Another branch */
+  dialog->local = sip_from_dup(dialog->home, invite->sip->sip_to);
+  sip_from_tag(dialog->home, dialog->local, s2_sip_generate_tag(dialog->home));
+
+  s2_sip_respond_to(invite, dialog, SIP_486_BUSY_HERE, TAG_END());
+  s2_sip_free_message(invite);
+
+  ack = s2_sip_wait_for_request(SIP_METHOD_ACK);
+  fail_if(!ack);
+  fail_unless(su_strmatch(ack->sip->sip_to->a_tag, dialog->local->a_tag));
+  s2_sip_free_message(ack);
+
+  fail_unless_event(nua_r_invite, 486);
+  fail_unless(s2_check_callstate(nua_callstate_terminated));
+
+  fast_forward_over_timer_d();
+
+  nua_handle_destroy(nh);
+}
+END_TEST
+
+START_TEST(call_2_4_13)
+{
+  nua_handle_t *nh;
+  struct message *invite, *bye;
+  int i;
+
+  S2_CASE("2.4.13", "Call with 100rel is answered by another branch",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "receives 200 with another To tag, sends ACK and BYE, "
+	  "call is terminated when timer D fires.");
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  /* Another branch */
+  dialog->local = sip_from_dup(dialog->home, invite->sip->sip_to);
+  sip_from_tag(dialog->home, dialog->local, s2_sip_generate_tag(dialog->home));
+
+  s2_sip_respond_to(invite, dialog, SIP_200_OK,
+		    SIPTAG_CONTACT(s2sip->contact),
+		    TAG_END());
+  s2_sip_free_message(invite);
+
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+  bye = s2_sip_wait_for_request(SIP_METHOD_BYE);
+  fail_if(!bye);
+  fail_unless(su_strmatch(bye->sip->sip_to->a_tag, dialog->local->a_tag));
+  s2_sip_respond_to(bye, dialog, SIP_200_OK, TAG_END());
+  s2_sip_free_message(bye);
+
+  /* Timer D */
+  for (i = 0; i < 34; i++) {
+    s2_nua_fast_forward(1, s2base->root);
+  }
+
+  fail_unless_event(nua_r_invite, 408);
+  fail_unless(s2_check_callstate(nua_callstate_terminated));
+
+  nua_handle_destroy(nh);
+}
+END_TEST
+
+START_TEST(call_2_4_14)
+{
+  nua_handle_t *nh;
+  struct message *invite, *bye;
+  sip_from_t *first;
+  int i;
+
+  S2_CASE("2.4.14", "Call with 100rel is answered by two branches",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "receives 200 with another To tag, sends ACK and BYE, "
+	  "receives 200 from the first branch, sends ACK, "
+	  "receives it again after the ACK transaction has terminated "
+	  "but before timer D of the INVITE transaction, "
+	  "call stays up.");
+
+  nua_set_params(nua, NTATAG_SIP_T1X64(8000), TAG_END());
+  fail_unless_event(nua_r_set_params, 200);
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  first = dialog->local;
+
+  /* Another branch */
+  dialog->local = sip_from_dup(dialog->home, invite->sip->sip_to);
+  sip_from_tag(dialog->home, dialog->local, s2_sip_generate_tag(dialog->home));
+
+  s2_sip_respond_to(invite, dialog, SIP_200_OK,
+		    SIPTAG_CONTACT(s2sip->contact),
+		    TAG_END());
+
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+  bye = s2_sip_wait_for_request(SIP_METHOD_BYE);
+  fail_if(!bye);
+  fail_unless(su_strmatch(bye->sip->sip_to->a_tag, dialog->local->a_tag));
+  s2_sip_respond_to(bye, dialog, SIP_200_OK, TAG_END());
+  s2_sip_free_message(bye);
+
+  /* The first branch */
+  dialog->local = first;
+
+  s2_sip_respond_to(invite, dialog, SIP_200_OK, TAG_END());
+  fail_unless_event(nua_r_invite, 200);
+  fail_unless(s2_check_callstate(nua_callstate_ready));
+  fail_unless(s2_sip_check_request(SIP_METHOD_ACK));
+
+  /* Let the ACK transaction terminate */
+  for (i = 0; i < 10; i++) {
+    s2_nua_fast_forward(1, s2base->root);
+  }
+
+  /* Retransmission */
+  s2_sip_respond_to(invite, dialog, SIP_200_OK, TAG_END());
+  s2_sip_free_message(invite);
+  fail_if(s2_sip_check_request_timeout(SIP_METHOD_BYE, 100));
+
+  fast_forward_over_timer_d();
+
+  bye_to_nua(nh, TAG_END());
+
+  nua_handle_destroy(nh);
+}
+END_TEST
+
+START_TEST(call_2_4_15)
+{
+  nua_handle_t *nh;
+  struct event *invite;
+  struct message *response;
+  sip_rack_t rack[1];
+
+  S2_CASE("2.4.15", "Incoming call with 100rel, PRACK after ACK",
+	  "NUA receives INVITE, sends 180, receives PRACK, sends 200 for it, "
+	  "sends 183 with SDP, "
+	  "sends 180 and 200 before the 183 is acknowledged, "
+	  "receives PRACK for 183, sends 200 for it, sends 180 and 200, "
+	  "receives ACK, receives PRACK for 180, sends 200 for it.");
+
+  soa_generate_offer(soa, 1, NULL);
+  request_with_sdp(dialog, SIP_METHOD_INVITE, NULL,
+		   SIPTAG_REQUIRE_STR("100rel"),
+		   TAG_END());
+
+  invite = s2_wait_for_event(nua_i_invite, 100); fail_unless(invite != NULL);
+  fail_unless(s2_check_callstate(nua_callstate_received));
+
+  nh = invite->nh; fail_if(!nh);
+
+  s2_free_event(invite);
+
+  response = s2_sip_wait_for_response(100, SIP_METHOD_INVITE);
+  fail_if(!response);
+  s2_sip_free_message(response);
+
+  nua_respond(nh, SIP_180_RINGING, TAG_END());
+  fail_unless(s2_check_callstate(nua_callstate_early));
+
+  response = s2_sip_wait_for_response(180, SIP_METHOD_INVITE);
+  fail_if(!response);
+  fail_if(!response->sip->sip_rseq);
+  s2_sip_update_dialog(dialog, response);
+
+  sip_rack_init(rack);
+  rack->ra_response = response->sip->sip_rseq->rs_response;
+  rack->ra_cseq = response->sip->sip_cseq->cs_seq;
+  rack->ra_method = sip_method_invite;
+  rack->ra_method_name = "INVITE";
+  s2_sip_free_message(response);
+
+  fail_if(s2_sip_request_to(dialog, SIP_METHOD_PRACK, NULL,
+			    SIPTAG_RACK(rack), TAG_END()));
+  fail_unless(s2_sip_check_response(200, SIP_METHOD_PRACK));
+  fail_unless_event(nua_i_prack, 200);
+
+  nua_respond(nh, SIP_183_SESSION_PROGRESS,
+	      SOATAG_USER_SDP_STR("m=audio 5004 RTP/AVP 0 8"),
+	      TAG_END());
+  fail_unless(s2_check_callstate(nua_callstate_early));
+
+  response = s2_sip_wait_for_response(183, SIP_METHOD_INVITE);
+  fail_if(!response);
+  fail_if(!response->sip->sip_rseq);
+  rack->ra_response = response->sip->sip_rseq->rs_response;
+  process_answer(response);
+  s2_sip_free_message(response);
+
+  /* The 180 and the 200 are sent when the 183 is acknowledged */
+  nua_respond(nh, SIP_180_RINGING, TAG_END());
+  fail_unless(s2_check_callstate(nua_callstate_early));
+  nua_respond(nh, SIP_200_OK, TAG_END());
+  fail_unless(s2_check_callstate(nua_callstate_completed));
+
+  fail_if(s2_sip_request_to(dialog, SIP_METHOD_PRACK, NULL,
+			    SIPTAG_RACK(rack), TAG_END()));
+  fail_unless(s2_sip_check_response(200, SIP_METHOD_PRACK));
+
+  /* The 180 has no SDP, the 200 does not wait until it is acknowledged */
+  response = s2_sip_wait_for_response(180, SIP_METHOD_INVITE);
+  fail_if(!response);
+  fail_if(!response->sip->sip_rseq);
+  fail_if(response->sip->sip_payload);
+  rack->ra_response = response->sip->sip_rseq->rs_response;
+  s2_sip_free_message(response);
+
+  response = s2_sip_wait_for_response(200, SIP_METHOD_INVITE);
+  fail_if(!response);
+  s2_sip_update_dialog(dialog, response);
+  s2_sip_free_message(response);
+
+  fail_if(s2_sip_request_to(dialog, SIP_METHOD_ACK, NULL, TAG_END()));
+  fail_unless_event(nua_i_ack, 200);
+  fail_unless(s2_check_callstate(nua_callstate_ready));
+
+  /* The 180 is acknowledged after the INVITE transaction is destroyed */
+  fail_if(s2_sip_request_to(dialog, SIP_METHOD_PRACK, NULL,
+			    SIPTAG_RACK(rack), TAG_END()));
+  fail_unless(s2_sip_check_response(200, SIP_METHOD_PRACK));
+
+  bye_to_nua(nh, TAG_END());
+
+  nua_handle_destroy(nh);
+}
+END_TEST
+
+START_TEST(call_2_4_16)
+{
+  nua_handle_t *nh;
+  struct message *invite, *ack;
+
+  S2_CASE("2.4.16", "Call with 100rel is challenged by another branch",
+	  "NUA sends INVITE, "
+	  "receives 183, sends PRACK, receives 200 for it, "
+	  "receives 407 with another To tag, sends ACK, "
+	  "does not send INVITE again.");
+
+  nh = nua_handle(nua, NULL, SIPTAG_TO(s2sip->aor), TAG_END());
+
+  invite = invite_with_100rel_sent_by_nua(nh);
+
+  /* Another branch */
+  dialog->local = sip_from_dup(dialog->home, invite->sip->sip_to);
+  sip_from_tag(dialog->home, dialog->local, s2_sip_generate_tag(dialog->home));
+
+  s2_sip_respond_to(invite, dialog, SIP_407_PROXY_AUTH_REQUIRED,
+		    SIPTAG_PROXY_AUTHENTICATE_STR(s2_auth_digest_str),
+		    TAG_END());
+  s2_sip_free_message(invite);
+
+  ack = s2_sip_wait_for_request(SIP_METHOD_ACK);
+  fail_if(!ack);
+  fail_unless(su_strmatch(ack->sip->sip_to->a_tag, dialog->local->a_tag));
+  s2_sip_free_message(ack);
+
+  /* The call is not waiting for credentials */
+  fail_unless_event(nua_r_invite, 407);
+  fail_unless(s2_check_callstate(nua_callstate_terminated));
+
+  fast_forward_over_timer_d();
+
+  nua_handle_destroy(nh);
+}
+END_TEST
+
 TCase *invite_100rel_tcase(int threading)
 {
   TCase *tc = tcase_create("2.4 - INVITE with 100rel");
@@ -1580,6 +2109,17 @@ TCase *invite_100rel_tcase(int threading)
     tcase_add_test(tc, call_2_4_3);
     tcase_add_test(tc, call_2_4_4);
     tcase_add_test(tc, call_2_4_5);
+    tcase_add_test(tc, call_2_4_6);
+    tcase_add_test(tc, call_2_4_7);
+    tcase_add_test(tc, call_2_4_8);
+    tcase_add_test(tc, call_2_4_9);
+    tcase_add_test(tc, call_2_4_10);
+    tcase_add_test(tc, call_2_4_11);
+    tcase_add_test(tc, call_2_4_12);
+    tcase_add_test(tc, call_2_4_13);
+    tcase_add_test(tc, call_2_4_14);
+    tcase_add_test(tc, call_2_4_15);
+    tcase_add_test(tc, call_2_4_16);
   }
   return tc;
 }
