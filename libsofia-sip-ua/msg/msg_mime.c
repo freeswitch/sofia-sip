@@ -376,7 +376,7 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
   msg_multipart_t *mp = NULL, *all = NULL, **mmp = &all;
   /* Dummy msg object */
   msg_t msg[1] = {{{ SU_HOME_INIT(msg) }}};
-  size_t len, m, blen;
+  size_t len, m, blen, preamble_len;
   char *boundary, *p, *next, save;
   char *b, *end;
   msg_param_t param;
@@ -412,6 +412,9 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
   else {
     goto fail;
   }
+
+  /* The preamble ends where the first delimiter starts */
+  preamble_len = b - pl->pl_data;
 
   /* Split multipart into parts */
   for (;;) {
@@ -547,10 +550,13 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
     }
   }
 
-  msg_fragment_clear(pl->pl_common);
-  pl->pl_len = all->mp_data - (char *)pl->pl_data;
+  if (su_home_move(home, msg_home(msg)) < 0)
+    goto fail;
+  su_home_deinit(msg_home(msg));
 
-  su_home_move(home, msg_home(msg)); su_home_deinit(msg_home(msg));
+  /* Leave only the preamble in the payload */
+  msg_fragment_clear(pl->pl_common);
+  pl->pl_len = preamble_len;
 
   return all;
 
@@ -857,6 +863,10 @@ issize_t msg_multipart_d(su_home_t *home, msg_header_t *h, char *s, isize_t slen
 
   mp = msg_multipart_parse(tmphome, NULL, pl);
 
+  /* Move before copying, so a failed move leaves the header untouched */
+  if (mp && su_home_move(home, tmphome) < 0)
+    mp = NULL;
+
   if (mp) {
     *result = *mp;
 
@@ -864,9 +874,7 @@ issize_t msg_multipart_d(su_home_t *home, msg_header_t *h, char *s, isize_t slen
       result->mp_common->h_succ->sh_prev =
 	&result->mp_common->h_succ;
 
-    su_free(tmphome, mp);
-
-    su_home_move(home, tmphome);
+    su_free(home, mp);
   }
 
   su_home_deinit(tmphome);

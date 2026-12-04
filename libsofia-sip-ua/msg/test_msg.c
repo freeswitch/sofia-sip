@@ -1294,6 +1294,10 @@ int test_mime(void)
 
   TEST_1(mp0 = mp);
 
+  /* The payload keeps only the preamble */
+  TEST_SIZE(tst->msg_payload->pl_len, strlen("test" CRLF));
+  TEST_M(tst->msg_payload->pl_data, "test" CRLF, tst->msg_payload->pl_len);
+
   TEST_1(mp->mp_data);
   TEST(memcmp(mp->mp_data, CRLF "--" "LaGqGt4BI6Ho" CRLF, mp->mp_len), 0);
   TEST_1(mp->mp_common->h_data);
@@ -1705,8 +1709,12 @@ int test_mime_bounds(void)
   /* The scan for the next delimiter stops at the end of the body */
   TEST_1(pl = test_payload(home, padded, sizeof padded - 1, sizeof padded - 1));
   TEST_1(msg_multipart_parse(home, c, pl));
+  /* A body that opens with the delimiter has an empty preamble */
+  TEST_SIZE(pl->pl_len, 0);
   TEST_1(pl = test_payload(home, padded, sizeof padded - 1, sizeof MP_HEAD - 1));
   TEST_P(msg_multipart_parse(home, c, pl), NULL);
+  /* A failed parse leaves the payload length alone */
+  TEST_SIZE(pl->pl_len, sizeof MP_HEAD - 1);
 
   /* A close-delimiter must lie within the body */
   TEST_1(pl = test_payload(home, closing, sizeof closing - 1, sizeof closing - 1));
