@@ -416,10 +416,12 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
 
   /* Split multipart into parts */
   for (;;) {
-    while (p[0] == ' ')
+    while (p < end && p[0] == ' ')
       p++;
-
-    p += p[0] == '\r' ? 1 + (p[1] == '\n') : (p[0] == '\n');
+    if (p < end && p[0] == '\r')
+      p++;
+    if (p < end && p[0] == '\n')
+      p++;
 
     len = end - p;
 
@@ -450,7 +452,7 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
     mp->mp_data = p;
     mp->mp_len = next - p;
 
-    if (next[m] == '-' && next[m + 1] == '-') {
+    if (end - (next + m) >= 2 && next[m] == '-' && next[m + 1] == '-') {
       /* We found close-delimiter */
       assert(mp);
       if (!mp)
