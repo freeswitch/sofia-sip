@@ -396,7 +396,7 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
     boundary = msg_multipart_search_boundary(msg_home(msg), p, len);
 
   if (!boundary)
-    return NULL;
+    goto fail;
 
   m = strlen(boundary) - 2, blen = m - 1;
 
@@ -410,8 +410,7 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
       b = p, p = p + m - 1;
   }
   else {
-    su_home_deinit(msg_home(msg));
-    return NULL;
+    goto fail;
   }
 
   /* Split multipart into parts */
@@ -474,13 +473,14 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
   }
 
   if (!mp || !mp->mp_close_delim) {
-    su_home_deinit(msg_home(msg));
     /* Delimiter error */
-    return NULL;
+    goto fail;
   }
 
   /* Parse each part */
   for (mp = all; mp; mp = mp->mp_next) {
+    issize_t n;
+
     msg->m_object = (msg_pub_t *)mp; p = mp->mp_data; next = p + mp->mp_len;
 
     if (msg->m_tail)
@@ -492,26 +492,32 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
 
     save = *next; *next = '\0';	/* NUL-terminate this part */
 
-    for (len = next - p; len > 0; len -= m, p += m) {
+    for (len = next - p; len > 0; len -= n, p += n) {
       if (IS_CRLF(p[0])) {
-	m = msg_extract_separator(msg, (msg_pub_t*)mp, p, len, 1);
-	assert(m > 0);
+	n = msg_extract_separator(msg, (msg_pub_t*)mp, p, len, 1);
+	if (n <= 0 || (size_t)n > len) {
+	  *next = save;
+	  goto fail;
+	}
 
-	p += m; len -= m;
+	p += n; len -= n;
 
 	if (len > 0) {
-	  m = msg_extract_payload(msg, (msg_pub_t*)mp, NULL, len, p, len, 1);
-	  assert(m > 0);
-	  assert(len == m);
+	  n = msg_extract_payload(msg, (msg_pub_t*)mp, NULL, len, p, len, 1);
+	  if (n <= 0 || (size_t)n != len) {
+	    *next = save;
+	    goto fail;
+	  }
 	}
 	break;
       }
 
-      m = msg_extract_header(msg, (msg_pub_t*)mp, p, len, 1);
+      n = msg_extract_header(msg, (msg_pub_t*)mp, p, len, 1);
 
-      if (m <= 0) {
-	assert(m > 0);
-	/* Xyzzy */
+      /* A part that cannot be parsed fails the whole multipart */
+      if (n <= 0 || (size_t)n > len) {
+	*next = save;
+	goto fail;
       }
     }
 
@@ -549,6 +555,11 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
   su_home_move(home, msg_home(msg)); su_home_deinit(msg_home(msg));
 
   return all;
+
+ fail:
+  su_home_deinit(msg_home(msg));
+
+  return NULL;
 }
 
 /**Add all missing parts to the multipart.
