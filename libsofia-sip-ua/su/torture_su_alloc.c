@@ -223,6 +223,39 @@ static int test_alloc(void)
   END();
 }
 
+/** su_home_move() growing the destination's block table keeps its destructor */
+static int test_move_regrow(void)
+{
+  exhome_t *ex;
+  su_home_t src[1] = { SU_HOME_INIT(src) };
+  int i, destructed = 0;
+
+  BEGIN();
+
+  TEST_1(ex = su_home_new(sizeof *ex));
+  ex->p = &destructed;
+  TEST(su_home_destructor(ex->home, exdestructor), 0);
+
+  /* 15 + 10 entries pass two thirds of a fresh table, 15 alone do not */
+  for (i = 0; i < 15; i++)
+    TEST_1(su_alloc(ex->home, 16));
+
+  TEST(su_home_init(src), 0);
+  for (i = 0; i < 10; i++)
+    TEST_1(su_alloc(src, 16));
+
+  TEST(su_home_move(ex->home, src), 0);
+  su_home_deinit(src);
+
+  TEST(destructed, 0);
+  /* su_home_unref() also frees the su_home_new() struct while sub_hauto
+     stays clear; only a leak checker shows that part */
+  TEST_1(su_home_unref(ex->home));
+  TEST(destructed, 1);
+
+  END();
+}
+
 static int test_lock(void)
 {
   su_home_t home[1] = { SU_HOME_INIT(home) };
@@ -773,6 +806,7 @@ int main(int argc, char *argv[])
 #endif
 
   retval |= test_alloc();
+  retval |= test_move_regrow();
   retval |= test_lock();
   retval |= test_strdupcat();
   retval |= test_sprintf("%s.%s", "foo", "bar");
