@@ -1657,6 +1657,64 @@ int test_mime2(void)
   END();
 }
 
+/* Copy all of data, but expose only its first body_len bytes as the body */
+static msg_payload_t *test_payload(su_home_t *home,
+				   char const *data, size_t data_len,
+				   size_t body_len)
+{
+  msg_payload_t *pl = msg_payload_create(home, data, data_len);
+
+  if (pl)
+    pl->pl_len = body_len;
+
+  return pl;
+}
+
+/* Test multipart bodies that end early or carry unparsable parts */
+int test_mime_bounds(void)
+{
+  su_home_t home[1] = { SU_HOME_INIT(home) };
+  msg_content_type_t *c;
+  msg_payload_t *pl;
+
+#define MP_HEAD "--b" CRLF CRLF "part" CRLF "--b"
+  /* Bytes after MP_HEAD continue the multipart */
+  char const padded[] = MP_HEAD "  " CRLF CRLF "x" CRLF "--b--" CRLF;
+  /* Bytes after MP_HEAD complete the close-delimiter */
+  char const closing[] = MP_HEAD "--" CRLF;
+  char const header[] = "--b" CRLF "X: y" CRLF CRLF "part" CRLF "--b--" CRLF;
+  char const nul_header[] = "--b" CRLF "\0X" CRLF CRLF "part" CRLF "--b--" CRLF;
+
+  BEGIN();
+
+  TEST_1(c = msg_content_type_make(home, "multipart/mixed;boundary=b"));
+
+  /* The scan for the next delimiter stops at the end of the body */
+  TEST_1(pl = test_payload(home, padded, sizeof padded - 1, sizeof padded - 1));
+  TEST_1(msg_multipart_parse(home, c, pl));
+  TEST_1(pl = test_payload(home, padded, sizeof padded - 1, sizeof MP_HEAD - 1));
+  TEST_P(msg_multipart_parse(home, c, pl), NULL);
+
+  /* A close-delimiter must lie within the body */
+  TEST_1(pl = test_payload(home, closing, sizeof closing - 1, sizeof closing - 1));
+  TEST_1(msg_multipart_parse(home, c, pl));
+  TEST_1(pl = test_payload(home, closing, sizeof closing - 1, sizeof MP_HEAD - 1));
+  TEST_P(msg_multipart_parse(home, c, pl), NULL);
+
+  /* A part header that cannot be extracted fails the whole multipart */
+  TEST_1(pl = test_payload(home, header, sizeof header - 1, sizeof header - 1));
+  TEST_1(msg_multipart_parse(home, c, pl));
+  TEST_1(pl = test_payload(home, nul_header, sizeof nul_header - 1,
+			   sizeof nul_header - 1));
+  TEST_P(msg_multipart_parse(home, c, pl), NULL);
+#undef MP_HEAD
+
+  su_home_check(home);
+  su_home_deinit(home);
+
+  END();
+}
+
 
 /* Test serialization */
 int test_serialize(void)
@@ -1813,6 +1871,7 @@ int main(int argc, char *argv[])
   retval |= test_copy(); fflush(stdout);
   retval |= test_mime(); fflush(stdout);
   retval |= test_mime2(); fflush(stdout);
+  retval |= test_mime_bounds(); fflush(stdout);
   retval |= test_serialize(); fflush(stdout);
 
   return retval;
