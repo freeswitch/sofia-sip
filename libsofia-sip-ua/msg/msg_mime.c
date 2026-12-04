@@ -444,7 +444,6 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
 
 	*b = '\0';
     mp->mp_common->h_len = p - b;
-	b += strlen(boundary) - 2;
     mp->mp_common->h_data = b;
 
     /* .. and body-part here */
@@ -463,7 +462,6 @@ msg_multipart_t *msg_multipart_parse(su_home_t *home,
       /* Include also transport-padding and epilogue in the close-delimiter */
 	  *next = '\0';
       mp->mp_close_delim->pl_len = p + len - next;
-	  next += strlen(boundary) - 2;
       mp->mp_close_delim->pl_data = next;
 	  
       break;

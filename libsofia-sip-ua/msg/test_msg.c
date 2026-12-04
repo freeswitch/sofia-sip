@@ -1199,6 +1199,7 @@ int test_mime(void)
   msg_accept_charset_t *aa;
   msg_multipart_t *mp, *mp0, *mpX, *mpnew;
   msg_payload_t *pl;
+  char const *body_end;
   msg_content_type_t *c;
   msg_content_id_t *cid;
   msg_content_transfer_encoding_t *cte;
@@ -1287,6 +1288,8 @@ int test_mime(void)
   TEST_1(aa = tst->msg_accept_charset);
   TEST_S(aa->aa_value, "*");   TEST_S(aa->aa_q, "0.1");
 
+  body_end = tst->msg_payload->pl_data + tst->msg_payload->pl_len;
+
   mp = msg_multipart_parse(home, tst->msg_content_type, tst->msg_payload);
 
   TEST_1(mp0 = mp);
@@ -1294,7 +1297,10 @@ int test_mime(void)
   TEST_1(mp->mp_data);
   TEST(memcmp(mp->mp_data, CRLF "--" "LaGqGt4BI6Ho" CRLF, mp->mp_len), 0);
   TEST_1(mp->mp_common->h_data);
-  //  TEST_M(mp->mp_common->h_data, CRLF "--" "LaGqGt4BI6Ho" "  " CRLF,	 mp->mp_common->h_len);
+  /* The delimiter fragment starts on the NUL that ends the preamble */
+  TEST_SIZE(mp->mp_common->h_len, strlen(CRLF "--" "LaGqGt4BI6Ho" "  " CRLF));
+  TEST_M((char const *)mp->mp_common->h_data + 1,
+	 "\n--" "LaGqGt4BI6Ho" "  " CRLF, mp->mp_common->h_len - 1);
 
   TEST_1(pl = mp->mp_payload); TEST_1(pl->pl_data);
   TEST_SIZE(strlen("part 1" CRLF), pl->pl_len);
@@ -1343,6 +1349,13 @@ int test_mime(void)
   mpX = mp;
 
   TEST_1(!(mp = mp->mp_next));
+
+  /* The close-delimiter runs to the end of the body and starts on the NUL
+     that ends the last part */
+  TEST_1(pl = mpX->mp_close_delim);
+  TEST_SIZE(pl->pl_len, strlen(CRLF "--" "LaGqGt4BI6Ho" "--" CRLF));
+  TEST_M(pl->pl_data + 1, "\n--" "LaGqGt4BI6Ho" "--" CRLF, pl->pl_len - 1);
+  TEST_P(pl->pl_data + pl->pl_len, body_end);
 
   /* Test serialization */
   head = NULL;
