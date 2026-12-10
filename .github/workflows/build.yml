@@ -46,6 +46,8 @@ jobs:
       ARTIFACTS_PATTERN: '.*\.(deb)$'
       DOCKERFILE: .github/docker/${{ matrix.os }}/${{ matrix.version }}/${{ matrix.platform.name }}/Dockerfile
       MAINTAINER: 'Andrey Volk <andrey@signalwire.com>'
+      # The folder of the build. SRC of deb-mirror and META_CONTENT of
+      # meta-freeswitch-package-trigger name it again: change them together.
       META_FILE_PATH_PREFIX: /var/www/sofia-sip/public/unstable/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}
       PLATFORM: ${{ matrix.platform.name }}
       TARGET_ARTIFACT_NAME: ${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-unstable-artifact
@@ -149,6 +151,29 @@ jobs:
     with:
       META_CONTENT: 'gs://gcs-prod-us-central1-ci-packages-1/sofia-sip/{fsa,public}/{release,unstable}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}'
       META_REPO: signalwire/bamboo_gha_trigger
+      META_REPO_BRANCH: trigger/sofia-sip/${{ github.ref_name }}
+    secrets:
+      GH_BOT_DEPLOY_TOKEN: ${{ secrets.PAT }}
+
+  # Announces the build to signalwire/freeswitch-package-trigger, which publishes it.
+  # META_CONTENT names the folder the deb job uploaded the archives to.
+  meta-freeswitch-package-trigger:
+    name: 'Publish build data to meta-repo (freeswitch-package-trigger)'
+    if: >-
+      ${{
+        github.repository == 'freeswitch/sofia-sip' &&
+        (github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.publish))
+      }}
+    needs:
+      - deb
+    permissions:
+      id-token: write
+      contents: read
+    uses: signalwire/actions-template/.github/workflows/meta-repo-content.yml@main
+    with:
+      META_CONTENT: 's3://apt-builds/sofia-sip/public/unstable/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}'
+      META_REPO: signalwire/freeswitch-package-trigger
       META_REPO_BRANCH: trigger/sofia-sip/${{ github.ref_name }}
     secrets:
       GH_BOT_DEPLOY_TOKEN: ${{ secrets.PAT }}
