@@ -60,10 +60,6 @@ jobs:
       UPLOAD_WITH_R2: true
     secrets:
       GH_BOT_DEPLOY_TOKEN: ${{ secrets.PAT }}
-      HOSTNAME: ${{ secrets.HOSTNAME }}
-      PROXY_URL: ${{ secrets.PROXY_URL }}
-      USERNAME: ${{ secrets.USERNAME }}
-      TELEPORT_TOKEN: ${{ secrets.TELEPORT_TOKEN }}
 
   deb-mirror:
     name: 'DEB-MIRROR'
