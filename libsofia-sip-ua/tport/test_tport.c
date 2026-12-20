@@ -1367,6 +1367,58 @@ static int tls_test(tp_test_t *tt)
   END();
 }
 
+/* Expired server certificate: the pending request must get EPROTO, not 0 */
+static int tls_handshake_failure_check(tp_test_t *tt, unsigned policy)
+{
+  BEGIN();
+
+#if HAVE_TLS
+  tp_name_t const *dst = tt->tt_tls_name;
+  tp_name_t tlsname[1] = {{ "tls", "*", "*", "*", NULL }};
+  char const * transports[] = { "tls", NULL };
+  char const *srcdir = getenv("srcdir");
+  tport_t *mr, *tp;
+  msg_t *msg = NULL;
+  struct called called[1] = {{ 0, 0, 0, 0 }};
+
+  if (srcdir == NULL)
+    srcdir = ".";
+
+  TEST_1(mr = tport_tcreate(tt, tp_test_class, tt->tt_root, TAG_END()));
+  TEST(tport_tbind(mr, tlsname, transports,
+		   TPTAG_SERVER(0),
+		   TPTAG_CERTIFICATE(srcdir),
+		   TPTAG_TLS_VERIFY_POLICY(policy),
+		   TAG_END()),
+       0);
+
+  TEST_1(!new_test_msg(tt, &msg, "tls-handshake-failure", 1, 1024));
+  TEST_1(tp = tport_tsend(mr, msg, dst, TAG_END()));
+  TEST_1(called->pending = tport_pend(tp, msg, tls_error_callback,
+				      (tp_client_t *)called));
+
+  /* Server side errors also stop tport_test_run() */
+  while (!called->n && tport_test_run(tt, 5) != 0)
+    ;
+
+  msg_destroy(msg);
+
+  TEST(called->n, 1);
+  TEST(called->error, EPROTO);
+
+  tport_destroy(mr);
+#endif
+
+  END();
+}
+
+static int tls_handshake_failure_test(tp_test_t *tt)
+{
+  return
+    tls_handshake_failure_check(tt, TPTLS_VERIFY_OUTGOING) |
+    tls_handshake_failure_check(tt, TPTLS_VERIFY_ALL);
+}
+
 static int sigcomp_test(tp_test_t *tt)
 {
   BEGIN();
@@ -1690,6 +1742,7 @@ int main(int argc, char *argv[])
     retval |= test_incomplete(tt); fflush(stdout);
     retval |= reuse_test(tt); fflush(stdout);
     retval |= tls_test(tt); fflush(stdout);
+    retval |= tls_handshake_failure_test(tt); fflush(stdout);
     if (0)			/* Not yet working... */
       retval |= stun_test(tt); fflush(stdout);
     retval |= deinit_test(tt); fflush(stdout);

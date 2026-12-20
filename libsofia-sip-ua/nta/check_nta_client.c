@@ -82,6 +82,36 @@ client_setup_tcp_only_server(void)
 		     TAG_END());
 }
 
+/* The certificates of the tport tests */
+static char const *
+client_certdir(void)
+{
+  static char certdir[1024];
+  char const *srcdir = getenv("srcdir");
+
+  snprintf(certdir, sizeof certdir, "%s/../tport", srcdir ? srcdir : ".");
+  return certdir;
+}
+
+/* The server certificate has expired, so the client fails the TLS handshake */
+static void
+client_setup_tls_untrusted_server(void)
+{
+  char const * const transports[] = { "tls", NULL };
+
+  s2_nta_setup("NTA", transports,
+	       TPTAG_CERTIFICATE(client_certdir()),
+	       TAG_END());
+  fail_unless(s2sip->tls.contact != NULL);
+
+  s2_nta_agent_setup(URL_STRING_MAKE("sips:0.0.0.0:*;transport=tls"),
+		     NULL, NULL,
+		     NTATAG_DEFAULT_PROXY(s2sip->tls.contact->m_url),
+		     TPTAG_CERTIFICATE(client_certdir()),
+		     TPTAG_TLS_VERIFY_POLICY(TPTLS_VERIFY_ALL),
+		     TAG_END());
+}
+
 static void
 client_teardown(void)
 {
@@ -405,6 +435,30 @@ START_TEST(client_2_1_2)
 }
 END_TEST
 
+START_TEST(client_2_1_3)
+{
+  nta_outgoing_t *orq;
+  struct event *response;
+
+  S2_CASE("client-2.1.3", "Fail request when TLS handshake fails",
+	  "Server certificate does not verify");
+
+  client_setup_tls_untrusted_server();
+
+  orq = nta_outgoing_tcreate(s2->default_leg,
+			     s2_nta_orq_callback, NULL, NULL,
+			     SIP_METHOD_MESSAGE,
+			     URL_STRING_MAKE("sips:test2.1.3.example.org"),
+			     SIPTAG_FROM_STR("<sips:client@example.net>"),
+			     TAG_END());
+  fail_unless(orq != NULL);
+
+  response = s2_nta_wait_for(wait_for_orq, orq, wait_for_status, 503, 0);
+  s2_nta_free_event(response);
+  nta_outgoing_destroy(orq);
+}
+END_TEST
+
 
 TCase *check_nta_client_2_1(void)
 {
@@ -417,6 +471,7 @@ TCase *check_nta_client_2_1(void)
   tcase_add_test(tc, client_2_1_0);
   tcase_add_test(tc, client_2_1_1);
   tcase_add_test(tc, client_2_1_2);
+  tcase_add_test(tc, client_2_1_3);
 
   return tc;
 }

@@ -1120,6 +1120,8 @@ int tls_connect(su_root_magic_t *magic, su_wait_t *w, tport_t *self)
   }
 
   /* TLS Handshake Failed or Peer Certificate did not Verify */
+  if (!self->tp_accepted)
+    tport_error_report(self, EPROTO, NULL);
   tport_close(self);
   tport_set_secondary_timer(self);
 
