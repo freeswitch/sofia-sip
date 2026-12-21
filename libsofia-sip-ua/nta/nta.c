@@ -8590,6 +8590,10 @@ outgoing_try_udp_instead(nta_outgoing_t *orq, int timeout)
 }
 
 
+#define SIPTLS_503_ERROR 503, "TLS handshake failed"
+#define SIPTLS_503_VERIFY 503, "TLS handshake failed: certificate verify failed"
+#define SIPTLS_503_SUBJECT 503, "TLS handshake failed: peer subject mismatch"
+
 /** @internal Report transport errors. */
 void
 outgoing_tport_error(nta_agent_t *agent, nta_outgoing_t *orq,
@@ -8640,7 +8644,22 @@ outgoing_tport_error(nta_agent_t *agent, nta_outgoing_t *orq,
 
   outgoing_print_tport_error(orq, 3, "", tpn, msg, error);
 
-  outgoing_reply(orq, SIP_503_SERVICE_UNAVAILABLE, 0);
+  /* tport_tls reports a failed outgoing TLS handshake with EPROTO */
+  if (error == EPROTO && su_casematch(tpn->tpn_proto, "tls")) {
+    switch (tport_tls_handshake_error(tp)) {
+    case TPTLS_ERROR_VERIFY:
+      outgoing_reply(orq, SIPTLS_503_VERIFY, 0);
+      break;
+    case TPTLS_ERROR_SUBJECT:
+      outgoing_reply(orq, SIPTLS_503_SUBJECT, 0);
+      break;
+    default:
+      outgoing_reply(orq, SIPTLS_503_ERROR, 0);
+      break;
+    }
+  }
+  else
+    outgoing_reply(orq, SIP_503_SERVICE_UNAVAILABLE, 0);
 }
 
 static

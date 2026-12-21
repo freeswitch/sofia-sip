@@ -273,6 +273,16 @@ TPORT_DLL int tport_has_tls(tport_t const *tport);
 /** Test if transport provided a verified certificate chain (TLS only) */
 TPORT_DLL int tport_is_verified(tport_t const *tport);
 
+/** Reason of a failed TLS handshake */
+enum tport_tls_error {
+  TPTLS_ERROR_NONE = 0,     /**< Unknown reason */
+  TPTLS_ERROR_VERIFY,       /**< Peer certificate did not verify */
+  TPTLS_ERROR_SUBJECT       /**< Peer subject did not match */
+};
+
+/** Return why the TLS handshake failed (TLS only) */
+TPORT_DLL int tport_tls_handshake_error(tport_t const *tport);
+
 /** Reload TLS certificates on all TLS primaries (including WSS). */
 TPORT_DLL int tport_reload_tls(tport_t *self, char const *cert_dir);
 

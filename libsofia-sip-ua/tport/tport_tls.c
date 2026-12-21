@@ -1004,6 +1004,16 @@ int tls_events(tls_t const *tls, int mask)
     ((mask & SU_WAIT_OUT) ? tls->write_events : 0);
 }
 
+/* Why the outgoing handshake failed */
+static int tls_handshake_error(tls_t *tls)
+{
+  if (SSL_get_verify_result(tls->con) != X509_V_OK)
+    return TPTLS_ERROR_VERIFY;
+  if (tls->x509_verified && tls->verify_subj_out)
+    return TPTLS_ERROR_SUBJECT;
+  return TPTLS_ERROR_NONE;
+}
+
 int tls_connect(su_root_magic_t *magic, su_wait_t *w, tport_t *self)
 {
   tport_master_t *mr = self->tp_master;
@@ -1120,8 +1130,10 @@ int tls_connect(su_root_magic_t *magic, su_wait_t *w, tport_t *self)
   }
 
   /* TLS Handshake Failed or Peer Certificate did not Verify */
-  if (!self->tp_accepted)
+  if (!self->tp_accepted) {
+    self->tp_handshake_error = tls_handshake_error(tls);
     tport_error_report(self, EPROTO, NULL);
+  }
   tport_close(self);
   tport_set_secondary_timer(self);
 

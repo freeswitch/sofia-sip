@@ -163,6 +163,7 @@ struct tport_s {
   unsigned            tp_is_connected:1; /**< Connection is established */
   unsigned            tp_verified:1;     /**< Certificate Chain was verified */
   unsigned            tp_pre_framed:1;   /** Data is pre-framed **/
+  unsigned            tp_handshake_error:2; /**< enum tport_tls_error */
   unsigned:0;
 
   tport_t *tp_left, *tp_right, *tp_dad; /**< Links in tport tree */
