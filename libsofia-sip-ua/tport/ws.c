@@ -377,7 +377,7 @@ ssize_t ws_raw_read(wsh_t *wsh, void *data, size_t bytes, int block)
 
 	if (wsh->ssl) {
 		do {
-			//ERR_clear_error();
+			ERR_clear_error();
 			r = SSL_read(wsh->ssl, data, bytes);
 
 			if (r <= 0) {
@@ -523,7 +523,7 @@ ssize_t ws_raw_write(wsh_t *wsh, void *data, size_t bytes)
 			void *buf = (void *)((unsigned char *)data + wrote);
 			int size = bytes - wrote;
 
-			//ERR_clear_error();
+			ERR_clear_error();
 			r = SSL_write(wsh->ssl, buf, size);
 
 			if (r == 0) {
