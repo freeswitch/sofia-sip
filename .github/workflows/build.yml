@@ -46,8 +46,8 @@ jobs:
       ARTIFACTS_PATTERN: '.*\.(deb)$'
       DOCKERFILE: .github/docker/${{ matrix.os }}/${{ matrix.version }}/${{ matrix.platform.name }}/Dockerfile
       MAINTAINER: 'Andrey Volk <andrey@signalwire.com>'
-      # The folder of the build. SRC of deb-mirror and META_CONTENT of
-      # meta-freeswitch-package-trigger name it again: change them together.
+      # The folder of the build. META_CONTENT of meta-freeswitch-package-trigger
+      # names it again: change them together.
       META_FILE_PATH_PREFIX: /var/www/sofia-sip/public/unstable/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}
       PLATFORM: ${{ matrix.platform.name }}
       TARGET_ARTIFACT_NAME: ${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-unstable-artifact
@@ -57,97 +57,8 @@ jobs:
           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) &&
           (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)
         }}
+      UPLOAD_WITH_GCS: false
       UPLOAD_WITH_R2: true
-    secrets:
-      GH_BOT_DEPLOY_TOKEN: ${{ secrets.PAT }}
-
-  deb-mirror:
-    name: 'DEB-MIRROR'
-    if: >-
-      ${{
-        github.repository == 'freeswitch/sofia-sip' &&
-        (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) &&
-        (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)
-      }}
-    needs:
-      - deb
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
-    strategy:
-      # max-parallel: 1
-      fail-fast: false
-      matrix:
-        os:
-          - debian
-        version:
-          - bookworm
-          - trixie
-        platform:
-          - name: amd64
-            runner: ubuntu-latest
-          - name: arm32v7
-            runner: ubuntu-24.04-arm
-          - name: arm64v8
-            runner: ubuntu-24.04-arm
-        release:
-          - release
-          - unstable
-    steps:
-      - name: Checkout reusable actions
-        uses: actions/checkout@v4
-        with:
-          repository: signalwire/actions-template
-          ref: main
-          fetch-depth: 1
-          path: actions
-          persist-credentials: false
-          sparse-checkout: |
-            .github/actions/rclone-s3-sync/action.yml
-          sparse-checkout-cone-mode: false
-
-      - name: Mirror artifacts in GCS (public)
-        uses: ./actions/.github/actions/rclone-s3-sync
-        with:
-          SRC: 'sofia-sip/public/unstable/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-unstable-artifact.tar.gz'
-          DST: 'sofia-sip/public/${{ matrix.release }}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-${{ matrix.release }}-artifact.tar.gz'
-          SYNC_TYPE: remote-to-remote
-          OPERATION: copyto
-          S3_PROVIDER: gcs-oidc
-          S3_BUCKET: gcs-prod-us-central1-ci-packages-1
-          GCS_WORKLOAD_IDENTITY_PROVIDER: projects/560294807735/locations/global/workloadIdentityPools/github/providers/infrastructure-lives
-
-      - name: Mirror artifacts in GCS (fsa)
-        uses: ./actions/.github/actions/rclone-s3-sync
-        with:
-          SRC: 'sofia-sip/public/unstable/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-public-unstable-artifact.tar.gz'
-          DST: 'sofia-sip/fsa/${{ matrix.release }}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}/${{ matrix.os }}-${{ matrix.version }}-${{ matrix.platform.name }}-fsa-${{ matrix.release }}-artifact.tar.gz'
-          SYNC_TYPE: remote-to-remote
-          OPERATION: copyto
-          S3_PROVIDER: gcs-oidc
-          S3_BUCKET: gcs-prod-us-central1-ci-packages-1
-          GCS_WORKLOAD_IDENTITY_PROVIDER: projects/560294807735/locations/global/workloadIdentityPools/github/providers/infrastructure-lives
-
-  meta:
-    name: 'Publish build data to meta-repo'
-    if: >-
-      ${{
-        github.repository == 'freeswitch/sofia-sip' &&
-        (github.event_name == 'push' ||
-        (github.event_name == 'workflow_dispatch' && inputs.publish))
-      }}
-    needs:
-      - deb
-      - deb-mirror
-    permissions:
-      id-token: write
-      contents: read
-    uses: signalwire/actions-template/.github/workflows/meta-repo-content.yml@main
-    with:
-      META_CONTENT: 'gs://gcs-prod-us-central1-ci-packages-1/sofia-sip/{fsa,public}/{release,unstable}/${{ github.ref_name }}/${{ github.run_id }}-${{ github.run_number }}'
-      META_REPO: signalwire/bamboo_gha_trigger
-      META_REPO_BRANCH: trigger/sofia-sip/${{ github.ref_name }}
     secrets:
       GH_BOT_DEPLOY_TOKEN: ${{ secrets.PAT }}
 
