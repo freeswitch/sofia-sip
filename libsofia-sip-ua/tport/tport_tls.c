@@ -719,6 +719,9 @@ int tls_post_connection_check(tport_t *self, tls_t *tls)
       else if (strcmp(value->name, "URI") == 0)
         su_strlst_dup_append(tls->subjects, value->value);
     }
+
+    sk_CONF_VALUE_pop_free(values, X509V3_conf_free);
+    GENERAL_NAMES_free(d2i);
   }
 
   {
