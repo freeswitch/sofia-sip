@@ -129,7 +129,8 @@ struct tls_s {
   /* Host names */
   su_strlst_t *subjects;
 
-  /* tls_issues_t scalars needed to recreate SSL_CTX on cert reload */
+  /* tls_issues_t members needed to recreate SSL_CTX on cert reload */
+  char *ciphers;
   int version;
   unsigned timeout;
   unsigned verify_depth;
@@ -486,6 +487,7 @@ int tls_init_context(tls_t *tls, tls_issues_t const *ti)
   tls->verify_subj_out = (ti->policy & 0x8) ? tls->verify_outgoing : 0;
   tls->verify_date     = (ti->verify_date)  ? 1 : 0;
 
+  tls->ciphers      = su_strdup(tls->home, ti->ciphers);
   tls->version      = ti->version;
   tls->timeout      = ti->timeout;
   tls->verify_depth = ti->verify_depth;
@@ -573,6 +575,7 @@ int tls_reload_cert(tls_t *tls, tls_issues_t *ti)
 
   /* These settings don't change without profile restart,
    * caller provides only file paths, fill in the rest from master */
+  ti->ciphers      = tls->ciphers;
   ti->version      = tls->version;
   ti->timeout      = tls->timeout;
   ti->verify_depth = tls->verify_depth;
