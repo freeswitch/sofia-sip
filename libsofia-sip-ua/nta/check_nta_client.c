@@ -41,6 +41,7 @@
 #include <sofia-sip/nta_tport.h>
 #include <sofia-sip/sip_status.h>
 #include <sofia-sip/sip_header.h>
+#include <sofia-sip/su_string.h>
 #include <sofia-sip/su_tagarg.h>
 #include <sofia-sip/su_tag_io.h>
 #include <sofia-sip/sres_sip.h>
@@ -79,6 +80,37 @@ client_setup_tcp_only_server(void)
   s2_nta_setup("NTA", transports, TAG_END());
   s2_nta_agent_setup(URL_STRING_MAKE("sip:0.0.0.0:*"), NULL, NULL,
 		     NTATAG_DEFAULT_PROXY(s2sip->contact->m_url),
+		     TAG_END());
+}
+
+/* The certificates of the tport tests */
+static char const *
+client_certdir(void)
+{
+  static char certdir[1024];
+  char const *srcdir = getenv("srcdir");
+
+  snprintf(certdir, sizeof certdir, "%s/../tport", srcdir ? srcdir : ".");
+  return certdir;
+}
+
+/* The server certificate has expired and names tport-test.sofia-sip.org */
+static void
+client_setup_tls_server(unsigned policy, unsigned verify_date)
+{
+  char const * const transports[] = { "tls", NULL };
+
+  s2_nta_setup("NTA", transports,
+	       TPTAG_CERTIFICATE(client_certdir()),
+	       TAG_END());
+  fail_unless(s2sip->tls.contact != NULL);
+
+  s2_nta_agent_setup(URL_STRING_MAKE("sips:0.0.0.0:*;transport=tls"),
+		     NULL, NULL,
+		     NTATAG_DEFAULT_PROXY(s2sip->tls.contact->m_url),
+		     TPTAG_CERTIFICATE(client_certdir()),
+		     TPTAG_TLS_VERIFY_POLICY(policy),
+		     TPTAG_TLS_VERIFY_DATE(verify_date),
 		     TAG_END());
 }
 
@@ -405,6 +437,87 @@ START_TEST(client_2_1_2)
 }
 END_TEST
 
+START_TEST(client_2_1_3)
+{
+  nta_outgoing_t *orq;
+  struct event *response;
+
+  S2_CASE("client-2.1.3", "Fail request when TLS handshake fails",
+	  "Server certificate has expired");
+
+  /* SSL_VERIFY_PEER: OpenSSL aborts the handshake */
+  client_setup_tls_server(TPTLS_VERIFY_ALL, 1);
+
+  orq = nta_outgoing_tcreate(s2->default_leg,
+			     s2_nta_orq_callback, NULL, NULL,
+			     SIP_METHOD_MESSAGE,
+			     URL_STRING_MAKE("sips:test2.1.3.example.org"),
+			     SIPTAG_FROM_STR("<sips:client@example.net>"),
+			     TAG_END());
+  fail_unless(orq != NULL);
+
+  response = s2_nta_wait_for(wait_for_orq, orq, wait_for_status, 503, 0);
+  fail_unless(su_strmatch(response->phrase,
+			  "TLS handshake failed: certificate verify failed"));
+  s2_nta_free_event(response);
+  nta_outgoing_destroy(orq);
+}
+END_TEST
+
+START_TEST(client_2_1_4)
+{
+  nta_outgoing_t *orq;
+  struct event *response;
+
+  S2_CASE("client-2.1.4", "Fail request when TLS handshake fails",
+	  "Server certificate does not name the server");
+
+  /* Dates are not checked, so the certificate verifies */
+  client_setup_tls_server(TPTLS_VERIFY_SUBJECTS_OUT, 0);
+
+  orq = nta_outgoing_tcreate(s2->default_leg,
+			     s2_nta_orq_callback, NULL, NULL,
+			     SIP_METHOD_MESSAGE,
+			     URL_STRING_MAKE("sips:test2.1.4.example.org"),
+			     SIPTAG_FROM_STR("<sips:client@example.net>"),
+			     TAG_END());
+  fail_unless(orq != NULL);
+
+  response = s2_nta_wait_for(wait_for_orq, orq, wait_for_status, 503, 0);
+  fail_unless(su_strmatch(response->phrase,
+			  "TLS handshake failed: peer subject mismatch"));
+  s2_nta_free_event(response);
+  nta_outgoing_destroy(orq);
+}
+END_TEST
+
+START_TEST(client_2_1_5)
+{
+  nta_outgoing_t *orq;
+  struct event *response;
+
+  S2_CASE("client-2.1.5", "Fail request when TLS handshake fails",
+	  "Server certificate has expired, checked after the handshake");
+
+  /* SSL_VERIFY_NONE: tls_post_connection_check() rejects the certificate */
+  client_setup_tls_server(TPTLS_VERIFY_OUTGOING, 1);
+
+  orq = nta_outgoing_tcreate(s2->default_leg,
+			     s2_nta_orq_callback, NULL, NULL,
+			     SIP_METHOD_MESSAGE,
+			     URL_STRING_MAKE("sips:test2.1.5.example.org"),
+			     SIPTAG_FROM_STR("<sips:client@example.net>"),
+			     TAG_END());
+  fail_unless(orq != NULL);
+
+  response = s2_nta_wait_for(wait_for_orq, orq, wait_for_status, 503, 0);
+  fail_unless(su_strmatch(response->phrase,
+			  "TLS handshake failed: certificate verify failed"));
+  s2_nta_free_event(response);
+  nta_outgoing_destroy(orq);
+}
+END_TEST
+
 
 TCase *check_nta_client_2_1(void)
 {
@@ -417,6 +530,9 @@ TCase *check_nta_client_2_1(void)
   tcase_add_test(tc, client_2_1_0);
   tcase_add_test(tc, client_2_1_1);
   tcase_add_test(tc, client_2_1_2);
+  tcase_add_test(tc, client_2_1_3);
+  tcase_add_test(tc, client_2_1_4);
+  tcase_add_test(tc, client_2_1_5);
 
   return tc;
 }

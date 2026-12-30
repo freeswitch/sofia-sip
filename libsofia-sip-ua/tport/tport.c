@@ -295,6 +295,12 @@ int tport_is_verified(tport_t const *self)
   return tport_has_tls(self) && self->tp_is_connected && self->tp_verified;
 }
 
+/** Return why the TLS handshake failed (enum tport_tls_error) */
+int tport_tls_handshake_error(tport_t const *self)
+{
+  return self ? self->tp_handshake_error : TPTLS_ERROR_NONE;
+}
+
 /** Reload TLS certificates on all TLS primary transports. */
 int tport_reload_tls(tport_t *self, char const *cert_dir)
 {
